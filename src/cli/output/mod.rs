@@ -3,6 +3,8 @@
 //! This module provides different output formatters for displaying lint results.
 
 pub mod plain;
+pub mod json;
+pub mod sarif;
 
 use crate::run::LintResult;
 use std::io::Write;
@@ -56,6 +58,35 @@ pub trait OutputFormatter {
 /// Get the default output formatter (plain text)
 pub fn default_formatter() -> Box<dyn OutputFormatter> {
     Box::new(plain::PlainFormatter::new())
+}
+
+/// Output format type
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputFormat {
+    Plain,
+    Json,
+    Sarif,
+}
+
+impl OutputFormat {
+    /// Parse format from string
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s.to_lowercase().as_str() {
+            "plain" => Some(OutputFormat::Plain),
+            "json" => Some(OutputFormat::Json),
+            "sarif" => Some(OutputFormat::Sarif),
+            _ => None,
+        }
+    }
+}
+
+/// Get formatter for the specified format
+pub fn get_formatter(format: OutputFormat) -> Box<dyn OutputFormatter> {
+    match format {
+        OutputFormat::Plain => Box::new(plain::PlainFormatter::new()),
+        OutputFormat::Json => Box::new(json::JsonFormatter),
+        OutputFormat::Sarif => Box::new(sarif::SarifFormatter),
+    }
 }
 
 #[cfg(test)]
