@@ -1,0 +1,56 @@
+[package]
+name = "fast-kube-linter"
+version = "0.1.0"
+edition = "2021"
+authors = ["fast-kube-linter contributors"]
+description = "A fast Kubernetes YAML linter written in Rust"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/yourusername/fast-kube-linter"
+
+[[bin]]
+name = "fast-kube-linter"
+path = "src/main.rs"
+
+[dependencies]
+# CLI
+clap = { version = "4", features = ["derive", "env"] }
+
+# Serialization (core of the hybrid object representation — see ADR-001)
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+
+# YAML multi-document parsing
+yaml-rust2 = "0.10"
+
+# Regex
+regex = "1"
+
+# Error handling
+anyhow = "1"
+thiserror = "2"
+
+# Output
+colored = "3"
+
+# Glob matching
+globset = "0.4"
+
+# Parallelism
+rayon = "1"
+
+# SARIF
+serde-sarif = "0.6"
+
+# Config file
+figment = { version = "0.10", features = ["yaml"] }
+
+# Path handling
+walkdir = "2"
+
+# Inventory-based registration
+inventory = "0.3"
+
+[dev-dependencies]
+# Benchmarking will be added in Milestone 4
+# criterion = "0.5"
