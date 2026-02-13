@@ -23,6 +23,11 @@
 //! register_template!(my_template);
 //! ```
 
+pub mod util;
+
+// Template implementations
+mod privileged;
+
 use crate::check::Template;
 use std::collections::HashMap;
 use std::sync::OnceLock;
