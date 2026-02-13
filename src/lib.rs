@@ -10,12 +10,12 @@
 // pub mod cli;
 // pub mod config;
 // pub mod registry;
-// pub mod check;
+pub mod check;
 pub mod context;
 // pub mod extract;
 pub mod object_kinds;
-// pub mod templates;
-// pub mod diagnostic;
+pub mod templates;
+pub mod diagnostic;
 // pub mod ignore;
 // pub mod matcher;
 pub mod k8s_types;
