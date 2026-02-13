@@ -235,7 +235,7 @@ mod tests {
 
         // Should have diagnostics
         assert!(result.has_diagnostics());
-        assert_eq!(result.checks_run, 11); // All 11 built-in checks
+        assert_eq!(result.checks_run, 27); // All 27 built-in checks
         assert_eq!(result.objects_checked, 1);
 
         // Should have diagnostics from multiple checks

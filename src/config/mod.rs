@@ -3,8 +3,10 @@
 //! This module defines types for check configuration and registry setup.
 
 pub mod check;
+pub mod resolver;
 
 pub use check::{Check, ObjectKindsDesc};
+pub use resolver::{resolve_checks, DEFAULT_CHECKS};
 
 use anyhow::{Context as AnyhowContext, Result};
 use figment::{Figment, providers::{Format, Yaml}};

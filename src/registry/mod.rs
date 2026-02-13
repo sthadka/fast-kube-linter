@@ -239,7 +239,7 @@ mod tests {
 
         let result = registry.register_all(checks);
         assert!(result.is_ok());
-        assert_eq!(registry.checks().len(), 11);
+        assert_eq!(registry.checks().len(), 27);
     }
 
     #[test]
