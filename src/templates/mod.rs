@@ -61,6 +61,15 @@ mod required_annotation;
 mod forbidden_annotation;
 mod container_capabilities;
 mod disallowed_gvk;
+mod dangling_service;
+mod dangling_hpa;
+mod dangling_ingress;
+mod dangling_networkpolicy;
+mod dangling_networkpolicypeer;
+mod dangling_servicemonitor;
+mod mismatching_selector;
+mod non_existent_service_account;
+mod non_isolated_pod;
 
 use crate::check::Template;
 use std::collections::HashMap;
