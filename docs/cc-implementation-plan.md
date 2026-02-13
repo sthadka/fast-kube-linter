@@ -53,15 +53,16 @@ fast-kube-linter/
       helm.rs                  # (Phase 2) Helm chart rendering
       kustomize.rs             # (Phase 2) Kustomize rendering
     extract/
-      mod.rs                   # Typed extraction from unstructured objects
-      pod_spec.rs              # PodSpec / PodTemplateSpec extraction
+      mod.rs                   # Typed extraction via hybrid TypedSpec matching
+      pod_spec.rs              # PodSpec / PodTemplateSpec from DeploymentLike/JobLike
       containers.rs            # Container iteration helpers
-      selector.rs              # Label selector extraction
-      replicas.rs              # Replica count extraction
-      hpa.rs                   # HPA extraction
-      job.rs                   # JobSpec extraction
-      statefulset.rs           # StatefulSet extraction
-      update_strategy.rs       # Update strategy extraction
+      selector.rs              # Label selector from DeploymentLike/Service/NetworkPolicy
+      replicas.rs              # Replica count from DeploymentLike
+      hpa.rs                   # HPA fields from HpaSpec
+      job.rs                   # JobSpec from JobLikeSpec
+      statefulset.rs           # StatefulSet-specific fields
+      update_strategy.rs       # Update strategy from DeploymentLikeSpec
+      raw.rs                   # Fallback: arbitrary field access via serde_json pointer
     object_kinds/
       mod.rs                   # ObjectKind registry + Matcher trait
       deployment_like.rs       # DeploymentLike composite kind
@@ -139,7 +140,14 @@ fast-kube-linter/
     matcher/
       mod.rs                   # Regex string matching with negation
     k8s_types/
-      mod.rs                   # Kubernetes type definitions and GVK
+      mod.rs                   # KubeObject, TypedSpec enum, GVK, ObjectMeta
+      typed_specs.rs           # Check-oriented typed structs (DeploymentLikeSpec, etc.)
+      containers.rs            # Container, SecurityContext, Probe, Resources, etc.
+      workload.rs              # PodSpec, PodTemplateSpec, Volume, Affinity, etc.
+      networking.rs            # ServiceSpec, IngressSpec, NetworkPolicySpec
+      rbac.rs                  # RbacRoleSpec, RbacBindingSpec
+      policy.rs                # PdbSpec, HpaSpec
+      parsing.rs               # GVK dispatch: raw Value -> TypedSpec extraction
     builtinchecks/
       mod.rs                   # Embedded YAML check definitions
       yamls/                   # Copy of YAML files from Go version
@@ -162,14 +170,10 @@ edition = "2024"
 # CLI
 clap = { version = "4", features = ["derive", "env"] }
 
-# Serialization
+# Serialization (core of the hybrid object representation — see ADR-001)
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"
-
-# Kubernetes types
-k8s-openapi = { version = "0.24", features = ["latest"] }
-kube = { version = "1", default-features = false, features = ["derive"] }
 
 # YAML multi-document parsing
 yaml-rust2 = "0.10"
@@ -203,16 +207,57 @@ walkdir = "2"
 inventory = "0.3"
 ```
 
+Note: `k8s-openapi` and `kube` are intentionally omitted. Per [ADR-001](adr/001-hybrid-object-representation.md), we define our own lightweight check-oriented types instead of pulling in the full k8s type system. This avoids 30-60s compile time penalty and 2-5 MB binary size increase.
+
 ### 1.2 Core Types
 
-Implement the fundamental types that everything else builds on:
+Implement the fundamental types that everything else builds on. See [ADR-001](adr/001-hybrid-object-representation.md) for the full rationale behind the hybrid object representation.
 
-**`k8s_types/mod.rs`** - Kubernetes GVK and unstructured object representation:
-- `GroupVersionKind` struct (group, version, kind)
-- `KubeObject` trait / enum wrapping either typed k8s-openapi objects or unstructured `serde_json::Value`
-- Object metadata extraction (name, namespace, annotations, labels)
-- GVK extraction from `apiVersion` + `kind` fields
-- Key design decision: use `serde_json::Value` as the primary object representation (unstructured), with typed extraction on demand. This avoids needing the full k8s type registry.
+**`k8s_types/mod.rs`** - Hybrid object representation (unstructured backing + check-oriented typed specs):
+
+```rust
+/// GroupVersionKind identifies a Kubernetes resource type.
+pub struct GroupVersionKind {
+    pub group: String,
+    pub version: String,
+    pub kind: String,
+}
+
+/// Common metadata extracted from every object during parsing.
+pub struct ObjectMeta {
+    pub name: String,
+    pub namespace: Option<String>,
+    pub labels: HashMap<String, String>,
+    pub annotations: HashMap<String, String>,
+}
+
+/// Primary object representation. Combines always-available metadata and
+/// unstructured data with optionally-extracted typed specs.
+pub struct KubeObject {
+    pub gvk: GroupVersionKind,
+    pub metadata: ObjectMeta,
+    /// Full unstructured data — fallback for checks needing arbitrary field access.
+    pub raw: serde_json::Value,
+    /// Typed spec data for known object categories. None for CRDs/unknown types.
+    pub typed: Option<TypedSpec>,
+}
+
+/// Check-oriented typed specs, grouped by what checks actually need.
+/// ~8 variants covering ~20 k8s resource types.
+pub enum TypedSpec {
+    DeploymentLike(DeploymentLikeSpec),  // Deployment, DaemonSet, StatefulSet, ReplicaSet, Pod, RC
+    JobLike(JobLikeSpec),               // Job, CronJob
+    Service(ServiceSpec),
+    Hpa(HpaSpec),                       // all autoscaling versions
+    Pdb(PdbSpec),
+    RbacRole(RbacRoleSpec),             // Role, ClusterRole
+    RbacBinding(RbacBindingSpec),       // RoleBinding, ClusterRoleBinding
+    Ingress(IngressSpec),
+    NetworkPolicy(NetworkPolicySpec),
+}
+```
+
+Each `TypedSpec` variant contains lightweight structs with only the fields checks access (see ADR-001 for full struct definitions). These are our own types — not `k8s-openapi` — keeping compile times fast and the binary small.
 
 **`diagnostic/mod.rs`**:
 ```rust
@@ -370,13 +415,25 @@ struct LintArgs {
 
 **`context/yaml_parser.rs`**:
 - Split multi-document YAML (separated by `---`) into individual documents
-- Parse each document as `serde_json::Value` (via serde_yaml)
-- Extract `apiVersion` and `kind` to construct GVK
+- Parse each document into `serde_json::Value` (via serde_yaml)
+- Extract `apiVersion` + `kind` to construct `GroupVersionKind`
+- Extract `metadata` into `ObjectMeta` (name, namespace, labels, annotations)
+- Match on GVK to eagerly extract `TypedSpec` from the `Value` (see ADR-001):
+  - `(apps/*, Deployment|DaemonSet|StatefulSet|ReplicaSet)` -> `DeploymentLikeSpec`
+  - `(v1, Pod)` -> `DeploymentLikeSpec` (pod spec promoted to template)
+  - `(batch/*, Job|CronJob)` -> `JobLikeSpec`
+  - `(v1, Service)` -> `ServiceSpec`
+  - `(autoscaling/*, HorizontalPodAutoscaler)` -> `HpaSpec`
+  - `(policy/*, PodDisruptionBudget)` -> `PdbSpec`
+  - `(rbac.authorization.k8s.io, Role|ClusterRole)` -> `RbacRoleSpec`
+  - `(rbac.authorization.k8s.io, RoleBinding|ClusterRoleBinding)` -> `RbacBindingSpec`
+  - `(networking.k8s.io, Ingress)` -> `IngressSpec`
+  - `(networking.k8s.io, NetworkPolicy)` -> `NetworkPolicySpec`
+  - Anything else -> `typed = None` (checks use `raw` fallback)
 - Handle Kubernetes `List` objects by splitting into individual items
 - Handle empty documents gracefully
 - Enforce max file size (10MB default)
-
-Key design decision: Unlike the Go version which uses the k8s universal deserializer to produce typed objects, use unstructured `serde_json::Value` as the primary representation. This avoids needing to register every k8s type and handles CRDs naturally. Typed extraction happens lazily in the extract module.
+- Keep the full `serde_json::Value` as `raw` on every object for fallback access
 
 ### 2.2 File Discovery and Loading
 
@@ -470,55 +527,93 @@ const YAML_FILES: &[(&str, &str)] = &[
 
 ## Phase 4: Extract Module
 
-### 4.1 Unstructured Extraction
+### 4.1 Typed Extraction via Hybrid Specs
 
-The Go version uses reflection heavily for extracting typed data from `runtime.Object`. In Rust, we'll use serde's `Value` type and JSON pointer paths.
+The Go version uses reflection heavily for extracting typed data from `runtime.Object` (e.g., `reflect.ValueOf(obj).FieldByName("Spec").FieldByName("Template")`). In our hybrid approach, most extraction is already done — the `TypedSpec` enum provides typed access with ~8 match arms instead of reflection or ~20 type-specific arms.
 
 **`extract/mod.rs`**:
 ```rust
-pub fn pod_template_spec(obj: &KubeObject) -> Option<PodTemplateSpec>;
-pub fn pod_spec(obj: &KubeObject) -> Option<PodSpec>;
-pub fn containers(obj: &KubeObject) -> Vec<Container>;
-pub fn init_containers(obj: &KubeObject) -> Vec<Container>;
-pub fn selector(obj: &KubeObject) -> Option<LabelSelector>;
-pub fn replicas(obj: &KubeObject) -> Option<i32>;
+/// Access pod template spec from any workload type.
+/// With the hybrid approach, this is a simple match on TypedSpec.
+pub fn pod_template_spec(obj: &KubeObject) -> Option<&PodTemplateSpec> {
+    match obj.typed.as_ref()? {
+        TypedSpec::DeploymentLike(d) => Some(&d.pod_template),
+        TypedSpec::JobLike(j) => Some(&j.pod_template),
+        _ => None,
+    }
+}
+
+pub fn pod_spec(obj: &KubeObject) -> Option<&PodSpec> {
+    pod_template_spec(obj).map(|t| &t.spec)
+}
+
+pub fn containers(obj: &KubeObject) -> &[Container] {
+    pod_spec(obj).map(|s| s.containers.as_slice()).unwrap_or(&[])
+}
+
+pub fn init_containers(obj: &KubeObject) -> &[Container] {
+    pod_spec(obj).map(|s| s.init_containers.as_slice()).unwrap_or(&[])
+}
+
+pub fn selector(obj: &KubeObject) -> Option<&LabelSelector> {
+    match obj.typed.as_ref()? {
+        TypedSpec::DeploymentLike(d) => d.selector.as_ref(),
+        TypedSpec::JobLike(j) => j.selector.as_ref(),
+        TypedSpec::Service(s) => s.selector.as_ref(),
+        TypedSpec::NetworkPolicy(np) => Some(&np.pod_selector),
+        _ => None,
+    }
+}
+
+pub fn replicas(obj: &KubeObject) -> Option<i32> {
+    match obj.typed.as_ref()? {
+        TypedSpec::DeploymentLike(d) => d.replicas,
+        _ => None,
+    }
+}
 ```
 
-Strategy: Match on GVK to determine the JSON path to the relevant fields:
-- `Deployment` / `DaemonSet` / `StatefulSet` / `ReplicaSet`: `.spec.template.spec`
-- `Pod`: `.spec`
-- `CronJob`: `.spec.jobTemplate.spec.template.spec`
-- `Job`: `.spec.template.spec`
+For checks that need fields not covered by `TypedSpec`, fall back to `raw`:
+```rust
+/// Fallback: access arbitrary fields via JSON pointer on the raw Value.
+pub fn raw_field<T: DeserializeOwned>(obj: &KubeObject, pointer: &str) -> Option<T> {
+    obj.raw.pointer(pointer)
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+}
+```
 
-Use `serde_json::Value::pointer()` for path-based access, then deserialize into lightweight Rust structs that mirror only the fields we need (not the full k8s types):
+### 4.2 Check-Oriented Types
+
+The typed structs live in `k8s_types/` and contain only fields that checks actually access. Example:
 
 ```rust
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct Container {
     pub name: String,
     pub image: Option<String>,
+    #[serde(rename = "imagePullPolicy")]
+    pub image_pull_policy: Option<String>,
     #[serde(rename = "securityContext")]
     pub security_context: Option<SecurityContext>,
     pub resources: Option<Resources>,
-    pub ports: Option<Vec<ContainerPort>>,
-    pub env: Option<Vec<EnvVar>>,
-    #[serde(rename = "volumeMounts")]
-    pub volume_mounts: Option<Vec<VolumeMount>>,
+    #[serde(default)]
+    pub ports: Vec<ContainerPort>,
+    #[serde(default)]
+    pub env: Vec<EnvVar>,
+    #[serde(default, rename = "volumeMounts")]
+    pub volume_mounts: Vec<VolumeMount>,
     #[serde(rename = "livenessProbe")]
     pub liveness_probe: Option<Probe>,
     #[serde(rename = "readinessProbe")]
     pub readiness_probe: Option<Probe>,
     #[serde(rename = "startupProbe")]
     pub startup_probe: Option<Probe>,
-    #[serde(rename = "imagePullPolicy")]
-    pub image_pull_policy: Option<String>,
-    // ... only fields that checks actually use
 }
 ```
 
-This avoids the heavy k8s-openapi dependency for object parsing while keeping type safety for check logic.
+These are not `k8s-openapi` types — they're our own lightweight serde structs. When a new check needs a field not yet in these structs, add it with `#[serde(default)]` and the existing YAML corpus continues to parse correctly.
 
-### 4.2 Container Iteration Utility
+### 4.3 Container Iteration Utility
 
 **`templates/util.rs`**:
 ```rust
@@ -659,10 +754,10 @@ pub fn run(
         .flat_map(|ctx| {
             ctx.objects().par_iter().flat_map(|obj| {  // Parallel across objects
                 instantiated.iter().flat_map(|check| {
-                    if !check.matcher.matches(&obj.k8s_object.gvk()) {
+                    if !check.matcher.matches(&obj.k8s_object.gvk) {
                         return vec![];
                     }
-                    if ignore::object_for_check(&obj.k8s_object.annotations(), &check.spec.name) {
+                    if ignore::object_for_check(&obj.k8s_object.metadata.annotations, &check.spec.name) {
                         return vec![];
                     }
                     (check.func)(ctx, obj)
@@ -809,9 +904,10 @@ mod tests {
 2. **Parallel check execution**: Run checks across objects in parallel
 3. **Zero-copy YAML parsing**: serde_yaml can deserialize without unnecessary allocations
 4. **No GC pauses**: Deterministic performance with no garbage collection
-5. **Smaller binary**: No Go runtime (~10MB+), pure Rust binary will be much smaller
+5. **Smaller binary**: No Go runtime (~10MB+), no `k8s-openapi` types; pure Rust binary will be much smaller
 6. **Faster regex**: Rust's regex crate is extremely optimized (no backtracking, Thompson NFA)
-7. **Lazy extraction**: Only deserialize the fields each check needs, not the entire k8s object
+7. **Eager typed extraction avoids per-check overhead**: The hybrid approach extracts typed specs once during parsing. Checks access pre-extracted typed fields directly (a match arm) instead of deserializing from raw YAML on every check invocation. The Go version's reflection-based extraction runs per-check; ours runs once per object.
+8. **No reflection**: Go's extract package uses `reflect.ValueOf(obj).FieldByName("Spec")` at runtime. Our `TypedSpec` match arms are compiled to direct field access.
 
 ### Benchmarking
 
@@ -824,27 +920,29 @@ mod tests {
 
 ### Milestone 1: Minimal Viable Linter
 1. Project setup + Cargo.toml
-2. Core types (k8s_types, diagnostic, context, check)
-3. YAML parser (multi-document splitting + unstructured object loading)
-4. Object kind registry + matchers
-5. Template registry
-6. 3 simple templates (privileged, read-only-root-fs, latest-tag)
-7. Built-in check loading (just those 3)
-8. Run engine (sequential)
-9. Plain text output
-10. CLI `lint` command
-11. **Deliverable**: `fast-kube-linter lint pod.yaml` works with 3 checks
+2. Core types: `KubeObject` with hybrid representation (GVK, ObjectMeta, raw Value, TypedSpec enum)
+3. Check-oriented typed structs: `DeploymentLikeSpec`, `Container`, `SecurityContext` (enough for first 3 checks)
+4. YAML parser: multi-document splitting, GVK dispatch, eager TypedSpec extraction
+5. Object kind registry + matchers
+6. Template registry
+7. 3 simple templates (privileged, read-only-root-fs, latest-tag)
+8. Built-in check loading (just those 3)
+9. Run engine (sequential)
+10. Plain text output
+11. CLI `lint` command
+12. **Deliverable**: `fast-kube-linter lint pod.yaml` works with 3 checks
 
 ### Milestone 2: Full Check Coverage
-1. Extract module (pod_spec, containers, selector, etc.)
-2. Template utilities (per_container_check, matchers)
-3. All simple container checks (~10 templates)
-4. All pod-level checks (~15 templates)
-5. All regex/pattern checks (~10 templates)
-6. Default check list (31 checks)
-7. Config file loading
-8. Config resolver
-9. **Deliverable**: All default checks working
+1. Remaining TypedSpec variants: `ServiceSpec`, `HpaSpec`, `PdbSpec`, `RbacRoleSpec`, `RbacBindingSpec`, `IngressSpec`, `NetworkPolicySpec`
+2. Extract module: typed accessors via TypedSpec matching + raw fallback
+3. Template utilities (per_container_check, matchers)
+4. All simple container checks (~10 templates)
+5. All pod-level checks (~15 templates)
+6. All regex/pattern checks (~10 templates)
+7. Default check list (31 checks)
+8. Config file loading
+9. Config resolver
+10. **Deliverable**: All default checks working
 
 ### Milestone 3: Cross-Object Checks + Full Feature Parity
 1. Cross-object checks (dangling-*, mismatching-selector, etc.)
@@ -877,15 +975,16 @@ mod tests {
 
 ## Key Design Decisions
 
-### 1. Unstructured vs Typed Objects
+### 1. Hybrid Object Representation
 
-**Decision**: Use `serde_json::Value` as the primary object representation, with typed extraction on demand.
+**Decision**: Use a hybrid approach — `serde_json::Value` as unstructured backing store, with eagerly-extracted check-oriented typed specs in a `TypedSpec` enum (~8 variants covering ~20 k8s resource types). See [ADR-001](adr/001-hybrid-object-representation.md) for full analysis.
 
-**Rationale**: The Go version uses `runtime.Object` (typed) as the primary representation, which requires registering every k8s type plus CRDs via scheme builders. This pulls in massive dependencies. In Rust, we can parse any YAML to `serde_json::Value` and extract typed fields lazily. This:
-- Handles CRDs and unknown types naturally
-- Avoids the heavy k8s-openapi compile-time cost for types we don't need
-- Keeps the binary small
-- Is sufficient for all existing checks (which access specific fields)
+**Rationale**: We evaluated three approaches: pure unstructured, fully typed (k8s-openapi enum), and hybrid. The hybrid approach provides:
+- **Type safety where it matters**: Container security contexts, probes, resources, RBAC rules — all fields checks inspect — are compile-time checked
+- **No `k8s-openapi` dependency**: Avoids 30-60s compile time and 2-5 MB binary overhead
+- **Natural CRD support**: Unknown types parse fine with `typed = None`, using `raw` fallback
+- **Consolidation**: `DeploymentLikeSpec` covers Deployment, DaemonSet, StatefulSet, ReplicaSet, Pod, ReplicationController in one variant — ~8 match arms instead of ~20+
+- **Escape hatch**: The `raw: serde_json::Value` field lets any check access any field, even ones not in the typed structs
 
 ### 2. Template Registration
 
