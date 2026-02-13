@@ -6,7 +6,9 @@ use crate::context::LintContext;
 use crate::diagnostic::DiagnosticWithContext;
 use crate::ignore;
 use crate::registry::CheckRegistry;
+use rayon::prelude::*;
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Result of running lint checks
 #[derive(Debug)]
@@ -94,9 +96,6 @@ pub fn run(
     registry: &CheckRegistry,
     check_names: Option<&[String]>,
 ) -> LintResult {
-    let mut all_diagnostics = Vec::new();
-    let mut objects_checked = 0;
-
     // Build a set of enabled check names for quick lookup
     let enabled_checks: Option<HashSet<&str>> = check_names.map(|names| {
         names.iter().map(|s| s.as_str()).collect()
@@ -114,37 +113,54 @@ pub fn run(
         registry.checks().len()
     };
 
-    // Iterate over all contexts
-    for context in contexts {
-        // Iterate over all objects in the context
-        for object in context.objects() {
-            objects_checked += 1;
+    // Use atomic counter for objects checked across threads
+    let objects_checked = AtomicUsize::new(0);
 
-            // Run each check against this object
-            for inst_check in registry.checks() {
-                // Filter by check names if specified
-                if let Some(ref enabled) = enabled_checks {
-                    if !enabled.contains(inst_check.check.name.as_str()) {
-                        continue;
+    // Iterate over contexts sequentially, but parallelize object processing within each context
+    // This is necessary because cross-object checks must stay within a single LintContext
+    let all_diagnostics: Vec<DiagnosticWithContext> = contexts
+        .iter()
+        .flat_map(|context| {
+            // Parallelize across objects within this context
+            context
+                .objects()
+                .par_iter()
+                .flat_map(|object| {
+                    objects_checked.fetch_add(1, Ordering::Relaxed);
+
+                    // Run each check against this object (sequentially for each object)
+                    let mut object_diagnostics = Vec::new();
+                    for inst_check in registry.checks() {
+                        // Filter by check names if specified
+                        if let Some(ref enabled) = enabled_checks {
+                            if !enabled.contains(inst_check.check.name.as_str()) {
+                                continue;
+                            }
+                        }
+
+                        // Check if this check is ignored for this object
+                        if ignore::is_check_ignored(
+                            &object.k8s_object.metadata,
+                            &inst_check.check.name,
+                        ) {
+                            continue;
+                        }
+
+                        // Run the check
+                        let diagnostics = inst_check.run(*context, object);
+                        object_diagnostics.extend(diagnostics);
                     }
-                }
+                    object_diagnostics
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
 
-                // Check if this check is ignored for this object
-                if ignore::is_check_ignored(
-                    &object.k8s_object.metadata,
-                    &inst_check.check.name,
-                ) {
-                    continue;
-                }
-
-                // Run the check
-                let diagnostics = inst_check.run(*context, object);
-                all_diagnostics.extend(diagnostics);
-            }
-        }
-    }
-
-    LintResult::new(all_diagnostics, checks_run, objects_checked)
+    LintResult::new(
+        all_diagnostics,
+        checks_run,
+        objects_checked.load(Ordering::Relaxed),
+    )
 }
 
 #[cfg(test)]

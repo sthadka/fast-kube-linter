@@ -78,7 +78,9 @@ impl InvalidObject {
 /// This trait allows checks to access both valid and invalid objects
 /// in the current linting context. Contexts typically group objects
 /// by directory or source.
-pub trait LintContext {
+///
+/// Sync + Send are required for parallel execution of checks.
+pub trait LintContext: Sync + Send {
     /// Get all successfully parsed objects
     fn objects(&self) -> &[Object];
 
