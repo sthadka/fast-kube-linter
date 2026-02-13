@@ -47,6 +47,11 @@ mod deprecated_service_account;
 mod minimum_replicas;
 mod namespace_required;
 mod anti_affinity;
+mod dns_config_options;
+mod sysctl;
+mod restart_policy;
+mod priority_class;
+mod node_affinity;
 
 use crate::check::Template;
 use std::collections::HashMap;
