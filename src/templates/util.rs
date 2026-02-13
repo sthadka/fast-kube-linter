@@ -96,6 +96,84 @@ where
     })
 }
 
+// Common matcher functions
+
+/// Check if the object uses host network
+///
+/// Returns `true` if the pod spec has `hostNetwork: true`.
+pub fn is_host_network(object: &crate::context::Object) -> bool {
+    if let Some(TypedSpec::DeploymentLike(spec)) = &object.k8s_object.typed {
+        spec.pod_template.spec.host_network
+    } else {
+        false
+    }
+}
+
+/// Check if the object uses host PID namespace
+///
+/// Returns `true` if the pod spec has `hostPID: true`.
+pub fn is_host_pid(object: &crate::context::Object) -> bool {
+    if let Some(TypedSpec::DeploymentLike(spec)) = &object.k8s_object.typed {
+        spec.pod_template.spec.host_pid
+    } else {
+        false
+    }
+}
+
+/// Check if the object uses host IPC namespace
+///
+/// Returns `true` if the pod spec has `hostIPC: true`.
+pub fn is_host_ipc(object: &crate::context::Object) -> bool {
+    if let Some(TypedSpec::DeploymentLike(spec)) = &object.k8s_object.typed {
+        spec.pod_template.spec.host_ipc
+    } else {
+        false
+    }
+}
+
+/// Check if any container in the object is privileged
+///
+/// Returns `true` if at least one container (regular or init) has `privileged: true`.
+pub fn has_privileged_containers(object: &crate::context::Object) -> bool {
+    if let Some(TypedSpec::DeploymentLike(spec)) = &object.k8s_object.typed {
+        // Check regular containers
+        for container in &spec.pod_template.spec.containers {
+            if let Some(security_context) = &container.security_context {
+                if security_context.privileged == Some(true) {
+                    return true;
+                }
+            }
+        }
+
+        // Check init containers
+        for container in &spec.pod_template.spec.init_containers {
+            if let Some(security_context) = &container.security_context {
+                if security_context.privileged == Some(true) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    false
+}
+
+// Helper functions for diagnostics
+
+/// Create a diagnostic message for a container
+///
+/// Formats the message as "Container '{name}': {message}".
+pub fn make_container_diagnostic(container_name: &str, message: impl Into<String>) -> Diagnostic {
+    Diagnostic::new(format!("Container '{}': {}", container_name, message.into()))
+}
+
+/// Create a diagnostic message for a pod
+///
+/// Formats the message as "Pod: {message}".
+pub fn make_pod_diagnostic(message: impl Into<String>) -> Diagnostic {
+    Diagnostic::new(format!("Pod: {}", message.into()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,5 +454,158 @@ mod tests {
         // Should only find 1 privileged init container
         assert_eq!(diagnostics.len(), 1);
         assert!(diagnostics[0].message.contains("init"));
+    }
+
+    #[test]
+    fn test_is_host_network() {
+        let container = Container {
+            name: "test".to_string(),
+            image: Some("nginx:1.19".to_string()),
+            security_context: None,
+            image_pull_policy: None,
+            resources: None,
+            ports: Vec::new(),
+            env: Vec::new(),
+            volume_mounts: Vec::new(),
+            liveness_probe: None,
+            readiness_probe: None,
+            startup_probe: None,
+        };
+
+        let mut obj = create_test_object_with_containers(vec![container], vec![]);
+
+        // Should be false by default
+        assert!(!is_host_network(&obj));
+
+        // Enable host network
+        if let Some(TypedSpec::DeploymentLike(spec)) = &mut obj.k8s_object.typed {
+            spec.pod_template.spec.host_network = true;
+        }
+
+        assert!(is_host_network(&obj));
+    }
+
+    #[test]
+    fn test_is_host_pid() {
+        let container = Container {
+            name: "test".to_string(),
+            image: Some("nginx:1.19".to_string()),
+            security_context: None,
+            image_pull_policy: None,
+            resources: None,
+            ports: Vec::new(),
+            env: Vec::new(),
+            volume_mounts: Vec::new(),
+            liveness_probe: None,
+            readiness_probe: None,
+            startup_probe: None,
+        };
+
+        let mut obj = create_test_object_with_containers(vec![container], vec![]);
+
+        assert!(!is_host_pid(&obj));
+
+        if let Some(TypedSpec::DeploymentLike(spec)) = &mut obj.k8s_object.typed {
+            spec.pod_template.spec.host_pid = true;
+        }
+
+        assert!(is_host_pid(&obj));
+    }
+
+    #[test]
+    fn test_is_host_ipc() {
+        let container = Container {
+            name: "test".to_string(),
+            image: Some("nginx:1.19".to_string()),
+            security_context: None,
+            image_pull_policy: None,
+            resources: None,
+            ports: Vec::new(),
+            env: Vec::new(),
+            volume_mounts: Vec::new(),
+            liveness_probe: None,
+            readiness_probe: None,
+            startup_probe: None,
+        };
+
+        let mut obj = create_test_object_with_containers(vec![container], vec![]);
+
+        assert!(!is_host_ipc(&obj));
+
+        if let Some(TypedSpec::DeploymentLike(spec)) = &mut obj.k8s_object.typed {
+            spec.pod_template.spec.host_ipc = true;
+        }
+
+        assert!(is_host_ipc(&obj));
+    }
+
+    #[test]
+    fn test_has_privileged_containers() {
+        let container = Container {
+            name: "test".to_string(),
+            image: Some("nginx:1.19".to_string()),
+            security_context: Some(SecurityContext {
+                privileged: Some(true),
+                read_only_root_filesystem: None,
+                allow_privilege_escalation: None,
+                run_as_non_root: None,
+                run_as_user: None,
+                run_as_group: None,
+                capabilities: None,
+                se_linux_options: None,
+                proc_mount: None,
+            }),
+            image_pull_policy: None,
+            resources: None,
+            ports: Vec::new(),
+            env: Vec::new(),
+            volume_mounts: Vec::new(),
+            liveness_probe: None,
+            readiness_probe: None,
+            startup_probe: None,
+        };
+
+        let obj = create_test_object_with_containers(vec![container], vec![]);
+        assert!(has_privileged_containers(&obj));
+
+        // Test without privileged containers
+        let safe_container = Container {
+            name: "safe".to_string(),
+            image: Some("nginx:1.19".to_string()),
+            security_context: Some(SecurityContext {
+                privileged: Some(false),
+                read_only_root_filesystem: None,
+                allow_privilege_escalation: None,
+                run_as_non_root: None,
+                run_as_user: None,
+                run_as_group: None,
+                capabilities: None,
+                se_linux_options: None,
+                proc_mount: None,
+            }),
+            image_pull_policy: None,
+            resources: None,
+            ports: Vec::new(),
+            env: Vec::new(),
+            volume_mounts: Vec::new(),
+            liveness_probe: None,
+            readiness_probe: None,
+            startup_probe: None,
+        };
+
+        let safe_obj = create_test_object_with_containers(vec![safe_container], vec![]);
+        assert!(!has_privileged_containers(&safe_obj));
+    }
+
+    #[test]
+    fn test_make_container_diagnostic() {
+        let diag = make_container_diagnostic("nginx", "is using latest tag");
+        assert_eq!(diag.message, "Container 'nginx': is using latest tag");
+    }
+
+    #[test]
+    fn test_make_pod_diagnostic() {
+        let diag = make_pod_diagnostic("uses host network");
+        assert_eq!(diag.message, "Pod: uses host network");
     }
 }
