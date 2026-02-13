@@ -81,7 +81,7 @@ impl DeploymentLikeSpec {
 /// Label selector for matching objects
 ///
 /// Used in Deployments, Services, NetworkPolicies, etc.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LabelSelector {
     /// Match labels (equality-based)
@@ -127,7 +127,7 @@ impl LabelSelector {
 }
 
 /// Label selector requirement (for match expressions)
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LabelSelectorRequirement {
     /// Label key
     pub key: String,

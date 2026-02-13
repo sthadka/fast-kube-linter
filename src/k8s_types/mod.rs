@@ -12,6 +12,9 @@
 pub mod containers;
 pub mod workload;
 pub mod typed_specs;
+pub mod networking;
+pub mod rbac;
+pub mod policy;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -20,6 +23,9 @@ use std::collections::HashMap;
 pub use containers::{Container, SecurityContext, Resources};
 pub use workload::{PodSpec, PodTemplateSpec};
 pub use typed_specs::{DeploymentLikeSpec, LabelSelector};
+pub use networking::{ServiceSpec, IngressSpec, NetworkPolicySpec};
+pub use rbac::{RbacRoleSpec, RbacBindingSpec};
+pub use policy::{HpaSpec, PdbSpec};
 
 /// GroupVersionKind identifies a Kubernetes resource type.
 ///
@@ -186,15 +192,29 @@ pub enum TypedSpec {
     /// container checks need to inspect.
     DeploymentLike(DeploymentLikeSpec),
 
+    /// Service resources
+    Service(ServiceSpec),
+
+    /// HorizontalPodAutoscaler resources (all autoscaling API versions)
+    Hpa(HpaSpec),
+
+    /// PodDisruptionBudget resources
+    Pdb(PdbSpec),
+
+    /// RBAC Role and ClusterRole resources
+    RbacRole(RbacRoleSpec),
+
+    /// RBAC RoleBinding and ClusterRoleBinding resources
+    RbacBinding(RbacBindingSpec),
+
+    /// Ingress resources
+    Ingress(IngressSpec),
+
+    /// NetworkPolicy resources
+    NetworkPolicy(NetworkPolicySpec),
+
     // Additional variants will be added in later tasks:
     // JobLike(JobLikeSpec),               // Job, CronJob
-    // Service(ServiceSpec),
-    // Hpa(HpaSpec),                       // all autoscaling versions
-    // Pdb(PdbSpec),
-    // RbacRole(RbacRoleSpec),             // Role, ClusterRole
-    // RbacBinding(RbacBindingSpec),       // RoleBinding, ClusterRoleBinding
-    // Ingress(IngressSpec),
-    // NetworkPolicy(NetworkPolicySpec),
 }
 
 #[cfg(test)]

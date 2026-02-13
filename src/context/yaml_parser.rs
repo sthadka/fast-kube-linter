@@ -267,6 +267,33 @@ fn extract_typed_spec(gvk: &GroupVersionKind, value: &Value) -> Option<TypedSpec
         // ReplicationController (core v1, legacy)
         ("", "ReplicationController") => extract_deployment_like_spec(value),
 
+        // Service (core v1)
+        ("", "Service") => extract_service_spec(value),
+
+        // Ingress (networking.k8s.io)
+        ("networking.k8s.io", "Ingress") => extract_ingress_spec(value),
+
+        // NetworkPolicy (networking.k8s.io)
+        ("networking.k8s.io", "NetworkPolicy") => extract_network_policy_spec(value),
+
+        // HorizontalPodAutoscaler (autoscaling)
+        ("autoscaling", "HorizontalPodAutoscaler") => extract_hpa_spec(value),
+
+        // PodDisruptionBudget (policy)
+        ("policy", "PodDisruptionBudget") => extract_pdb_spec(value),
+
+        // Role (rbac.authorization.k8s.io)
+        ("rbac.authorization.k8s.io", "Role") => extract_rbac_role_spec(value),
+
+        // ClusterRole (rbac.authorization.k8s.io)
+        ("rbac.authorization.k8s.io", "ClusterRole") => extract_rbac_role_spec(value),
+
+        // RoleBinding (rbac.authorization.k8s.io)
+        ("rbac.authorization.k8s.io", "RoleBinding") => extract_rbac_binding_spec(value),
+
+        // ClusterRoleBinding (rbac.authorization.k8s.io)
+        ("rbac.authorization.k8s.io", "ClusterRoleBinding") => extract_rbac_binding_spec(value),
+
         // Unknown/unsupported type - will use raw fallback
         _ => None,
     }
@@ -317,6 +344,68 @@ fn extract_pod_spec(value: &Value) -> Option<TypedSpec> {
     Some(TypedSpec::DeploymentLike(DeploymentLikeSpec::new(
         pod_template,
     )))
+}
+
+/// Extract ServiceSpec
+fn extract_service_spec(value: &Value) -> Option<TypedSpec> {
+    let spec = value.get("spec")?;
+    let service_spec: crate::k8s_types::ServiceSpec = serde_json::from_value(spec.clone()).ok()?;
+    Some(TypedSpec::Service(service_spec))
+}
+
+/// Extract IngressSpec
+fn extract_ingress_spec(value: &Value) -> Option<TypedSpec> {
+    let spec = value.get("spec")?;
+    let ingress_spec: crate::k8s_types::IngressSpec = serde_json::from_value(spec.clone()).ok()?;
+    Some(TypedSpec::Ingress(ingress_spec))
+}
+
+/// Extract NetworkPolicySpec
+fn extract_network_policy_spec(value: &Value) -> Option<TypedSpec> {
+    let spec = value.get("spec")?;
+    let network_policy_spec: crate::k8s_types::NetworkPolicySpec = serde_json::from_value(spec.clone()).ok()?;
+    Some(TypedSpec::NetworkPolicy(network_policy_spec))
+}
+
+/// Extract HpaSpec (supports all autoscaling API versions)
+fn extract_hpa_spec(value: &Value) -> Option<TypedSpec> {
+    let spec = value.get("spec")?;
+    let hpa_spec: crate::k8s_types::HpaSpec = serde_json::from_value(spec.clone()).ok()?;
+    Some(TypedSpec::Hpa(hpa_spec))
+}
+
+/// Extract PdbSpec
+fn extract_pdb_spec(value: &Value) -> Option<TypedSpec> {
+    let spec = value.get("spec")?;
+    let pdb_spec: crate::k8s_types::PdbSpec = serde_json::from_value(spec.clone()).ok()?;
+    Some(TypedSpec::Pdb(pdb_spec))
+}
+
+/// Extract RbacRoleSpec (for Role and ClusterRole)
+fn extract_rbac_role_spec(value: &Value) -> Option<TypedSpec> {
+    // Roles don't have a "spec" field - the rules are at the top level
+    let rules = value.get("rules")?;
+    let role_spec = crate::k8s_types::RbacRoleSpec {
+        rules: serde_json::from_value(rules.clone()).ok()?,
+    };
+    Some(TypedSpec::RbacRole(role_spec))
+}
+
+/// Extract RbacBindingSpec (for RoleBinding and ClusterRoleBinding)
+fn extract_rbac_binding_spec(value: &Value) -> Option<TypedSpec> {
+    // Bindings don't have a "spec" field - subjects and roleRef are at the top level
+    let subjects = value.get("subjects");
+    let role_ref = value.get("roleRef")?;
+
+    let binding_spec = crate::k8s_types::RbacBindingSpec {
+        subjects: if let Some(subj) = subjects {
+            serde_json::from_value(subj.clone()).ok()?
+        } else {
+            Vec::new()
+        },
+        role_ref: serde_json::from_value(role_ref.clone()).ok()?,
+    };
+    Some(TypedSpec::RbacBinding(binding_spec))
 }
 
 impl KubeObject {
