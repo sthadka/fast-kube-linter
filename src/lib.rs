@@ -11,7 +11,7 @@
 // pub mod config;
 // pub mod registry;
 // pub mod check;
-// pub mod context;
+pub mod context;
 // pub mod extract;
 // pub mod object_kinds;
 // pub mod templates;
