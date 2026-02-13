@@ -37,6 +37,16 @@ mod readiness_probe;
 mod cpu_requirements;
 mod memory_requirements;
 mod image_pull_policy;
+mod host_ipc;
+mod host_network;
+mod host_pid;
+mod host_mounts;
+mod writable_host_mount;
+mod service_account;
+mod deprecated_service_account;
+mod minimum_replicas;
+mod namespace_required;
+mod anti_affinity;
 
 use crate::check::Template;
 use std::collections::HashMap;
