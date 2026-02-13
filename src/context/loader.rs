@@ -3,6 +3,7 @@
 //! This module provides functionality for discovering and loading Kubernetes YAML files
 //! from the filesystem or stdin.
 
+use super::helm;
 use super::yaml_parser::{parse_yaml, ParseResult};
 use super::{InvalidObject, LintContextImpl, Object, ObjectMetadata};
 use anyhow::{Context as AnyhowContext, Result};
@@ -142,6 +143,7 @@ fn load_directory(
 ) -> Result<(Vec<LintContextImpl>, Vec<LoadWarning>)> {
     let mut contexts = Vec::new();
     let mut warnings = Vec::new();
+    let mut processed_helm_charts = std::collections::HashSet::new();
 
     for entry in WalkDir::new(dir)
         .follow_links(true)
@@ -159,7 +161,18 @@ fn load_directory(
             // Check for Helm/Kustomize markers
             if path.is_dir() {
                 if is_helm_chart(path) {
-                    warnings.push(LoadWarning::HelmNotSupported(path.to_path_buf()));
+                    // Try to render the Helm chart
+                    match helm::render_helm_chart(path) {
+                        Ok(ctx) => {
+                            contexts.push(ctx);
+                            processed_helm_charts.insert(path.to_path_buf());
+                        }
+                        Err(e) => {
+                            // If helm rendering fails, add a warning
+                            eprintln!("Warning: Failed to render Helm chart at {}: {}", path.display(), e);
+                            warnings.push(LoadWarning::HelmNotSupported(path.to_path_buf()));
+                        }
+                    }
                 } else if is_kustomize_dir(path) {
                     warnings.push(LoadWarning::KustomizeNotSupported(path.to_path_buf()));
                 }
@@ -169,6 +182,11 @@ fn load_directory(
 
         // Check if file is a YAML file
         if !is_yaml_file(path) {
+            continue;
+        }
+
+        // Skip YAML files that are part of a processed Helm chart
+        if is_part_of_helm_chart(path, &processed_helm_charts) {
             continue;
         }
 
@@ -203,6 +221,22 @@ fn is_helm_chart(path: &Path) -> bool {
 /// Check if a directory contains Kustomize files
 fn is_kustomize_dir(path: &Path) -> bool {
     path.join("kustomization.yaml").exists() || path.join("kustomization.yml").exists()
+}
+
+/// Check if a file is part of a Helm chart directory that has already been processed
+fn is_part_of_helm_chart(
+    file_path: &Path,
+    processed_helm_charts: &std::collections::HashSet<PathBuf>,
+) -> bool {
+    // Check if any parent directory of this file is a processed Helm chart
+    let mut current = file_path;
+    while let Some(parent) = current.parent() {
+        if processed_helm_charts.contains(parent) {
+            return true;
+        }
+        current = parent;
+    }
+    false
 }
 
 /// Add parse result to context
