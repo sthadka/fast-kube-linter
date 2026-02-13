@@ -27,6 +27,7 @@ pub mod util;
 
 // Template implementations
 mod privileged;
+mod read_only_root_fs;
 
 use crate::check::Template;
 use std::collections::HashMap;
