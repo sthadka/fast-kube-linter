@@ -29,6 +29,14 @@ pub mod util;
 mod privileged;
 mod read_only_root_fs;
 mod latest_tag;
+mod privilege_escalation;
+mod run_as_non_root;
+mod unsafe_proc_mount;
+mod liveness_probe;
+mod readiness_probe;
+mod cpu_requirements;
+mod memory_requirements;
+mod image_pull_policy;
 
 use crate::check::Template;
 use std::collections::HashMap;

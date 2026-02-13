@@ -235,11 +235,11 @@ mod tests {
 
         // Should have diagnostics
         assert!(result.has_diagnostics());
-        assert_eq!(result.checks_run, 3); // All 3 built-in checks
+        assert_eq!(result.checks_run, 11); // All 11 built-in checks
         assert_eq!(result.objects_checked, 1);
 
-        // Should have diagnostics from privileged, read-only-root-fs, and latest-tag checks
-        assert!(result.diagnostic_count() >= 2); // At least privileged and read-only-root-fs
+        // Should have diagnostics from multiple checks
+        assert!(result.diagnostic_count() >= 2);
     }
 
     #[test]
