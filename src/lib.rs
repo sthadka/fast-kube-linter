@@ -7,7 +7,7 @@
 // Module declarations will be added as they are implemented in subsequent tasks
 
 // Phase 1 modules (Milestone 1)
-// pub mod cli;
+pub mod cli;
 pub mod config;
 pub mod registry;
 pub mod check;
