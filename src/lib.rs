@@ -17,6 +17,6 @@ pub mod object_kinds;
 pub mod templates;
 pub mod diagnostic;
 // pub mod ignore;
-// pub mod matcher;
+pub mod matcher;
 pub mod k8s_types;
 // pub mod builtinchecks;
