@@ -3,7 +3,7 @@
 //! This is the main entry point for the CLI application.
 
 use clap::{Parser, Subcommand};
-use fast_kube_linter::cli::lint::{run_lint, LintArgs};
+use fast_kube_linter::cli;
 use std::process;
 
 /// A fast Kubernetes YAML linter
@@ -19,13 +19,13 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Commands {
     /// Lint Kubernetes YAML files
-    Lint(LintArgs),
+    Lint(cli::lint::LintArgs),
 
-    /// List all available checks (not implemented yet)
-    Checks,
+    /// Manage checks
+    Checks(cli::checks::ChecksArgs),
 
-    /// List all available templates (not implemented yet)
-    Templates,
+    /// Manage templates
+    Templates(cli::templates::TemplatesArgs),
 
     /// Show version information
     Version,
@@ -35,21 +35,27 @@ fn main() {
     let cli = Cli::parse();
 
     let exit_code = match cli.command {
-        Some(Commands::Lint(args)) => match run_lint(&args) {
+        Some(Commands::Lint(args)) => match cli::lint::run_lint(&args) {
             Ok(code) => code,
             Err(e) => {
                 eprintln!("Error: {:#}", e);
                 1
             }
         },
-        Some(Commands::Checks) => {
-            eprintln!("'checks' command not implemented yet");
-            1
-        }
-        Some(Commands::Templates) => {
-            eprintln!("'templates' command not implemented yet");
-            1
-        }
+        Some(Commands::Checks(args)) => match cli::checks::run_checks(&args) {
+            Ok(code) => code,
+            Err(e) => {
+                eprintln!("Error: {:#}", e);
+                1
+            }
+        },
+        Some(Commands::Templates(args)) => match cli::templates::run_templates(&args) {
+            Ok(code) => code,
+            Err(e) => {
+                eprintln!("Error: {:#}", e);
+                1
+            }
+        },
         Some(Commands::Version) => {
             println!("fast-kube-linter {}", env!("CARGO_PKG_VERSION"));
             0
