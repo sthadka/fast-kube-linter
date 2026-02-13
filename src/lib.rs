@@ -13,7 +13,7 @@
 // pub mod check;
 pub mod context;
 // pub mod extract;
-// pub mod object_kinds;
+pub mod object_kinds;
 // pub mod templates;
 // pub mod diagnostic;
 // pub mod ignore;
