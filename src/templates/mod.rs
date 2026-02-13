@@ -77,6 +77,15 @@ mod pdb_max_unavailable;
 mod pdb_min_available;
 mod pdb_unhealthy_pod_eviction_policy;
 mod hpa_replicas;
+mod target_port;
+mod ports;
+mod privileged_ports;
+mod probe_port;
+mod update_config;
+mod service_type;
+mod volume_claim_templates;
+mod job_ttl_seconds;
+mod sorted_keys;
 
 use crate::check::Template;
 use std::collections::HashMap;
