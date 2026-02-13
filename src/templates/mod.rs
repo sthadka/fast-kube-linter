@@ -73,6 +73,10 @@ mod non_isolated_pod;
 mod cluster_admin_role_binding;
 mod access_to_resources;
 mod wildcard_in_rules;
+mod pdb_max_unavailable;
+mod pdb_min_available;
+mod pdb_unhealthy_pod_eviction_policy;
+mod hpa_replicas;
 
 use crate::check::Template;
 use std::collections::HashMap;
