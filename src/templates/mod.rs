@@ -70,6 +70,9 @@ mod dangling_servicemonitor;
 mod mismatching_selector;
 mod non_existent_service_account;
 mod non_isolated_pod;
+mod cluster_admin_role_binding;
+mod access_to_resources;
+mod wildcard_in_rules;
 
 use crate::check::Template;
 use std::collections::HashMap;
