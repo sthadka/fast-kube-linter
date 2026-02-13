@@ -6,6 +6,7 @@
 //! - InvalidObject: An object that failed to parse
 //! - LintContext: Trait for accessing objects during linting
 
+pub mod loader;
 pub mod yaml_parser;
 
 use crate::k8s_types::KubeObject;
