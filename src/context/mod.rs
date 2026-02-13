@@ -7,6 +7,7 @@
 //! - LintContext: Trait for accessing objects during linting
 
 pub mod helm;
+pub mod kustomize;
 pub mod loader;
 pub mod yaml_parser;
 

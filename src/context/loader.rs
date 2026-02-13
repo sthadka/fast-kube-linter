@@ -3,7 +3,7 @@
 //! This module provides functionality for discovering and loading Kubernetes YAML files
 //! from the filesystem or stdin.
 
-use super::helm;
+use super::{helm, kustomize};
 use super::yaml_parser::{parse_yaml, ParseResult};
 use super::{InvalidObject, LintContextImpl, Object, ObjectMetadata};
 use anyhow::{Context as AnyhowContext, Result};
@@ -144,6 +144,7 @@ fn load_directory(
     let mut contexts = Vec::new();
     let mut warnings = Vec::new();
     let mut processed_helm_charts = std::collections::HashSet::new();
+    let mut processed_kustomize_dirs = std::collections::HashSet::new();
 
     for entry in WalkDir::new(dir)
         .follow_links(true)
@@ -174,7 +175,18 @@ fn load_directory(
                         }
                     }
                 } else if is_kustomize_dir(path) {
-                    warnings.push(LoadWarning::KustomizeNotSupported(path.to_path_buf()));
+                    // Try to render the Kustomize directory
+                    match kustomize::render_kustomize(path) {
+                        Ok(ctx) => {
+                            contexts.push(ctx);
+                            processed_kustomize_dirs.insert(path.to_path_buf());
+                        }
+                        Err(e) => {
+                            // If kustomize rendering fails, add a warning
+                            eprintln!("Warning: Failed to render Kustomize directory at {}: {}", path.display(), e);
+                            warnings.push(LoadWarning::KustomizeNotSupported(path.to_path_buf()));
+                        }
+                    }
                 }
             }
             continue;
@@ -185,8 +197,11 @@ fn load_directory(
             continue;
         }
 
-        // Skip YAML files that are part of a processed Helm chart
+        // Skip YAML files that are part of a processed Helm chart or Kustomize directory
         if is_part_of_helm_chart(path, &processed_helm_charts) {
+            continue;
+        }
+        if is_part_of_kustomize_dir(path, &processed_kustomize_dirs) {
             continue;
         }
 
@@ -232,6 +247,22 @@ fn is_part_of_helm_chart(
     let mut current = file_path;
     while let Some(parent) = current.parent() {
         if processed_helm_charts.contains(parent) {
+            return true;
+        }
+        current = parent;
+    }
+    false
+}
+
+/// Check if a file is part of a Kustomize directory that has already been processed
+fn is_part_of_kustomize_dir(
+    file_path: &Path,
+    processed_kustomize_dirs: &std::collections::HashSet<PathBuf>,
+) -> bool {
+    // Check if any parent directory of this file is a processed Kustomize directory
+    let mut current = file_path;
+    while let Some(parent) = current.parent() {
+        if processed_kustomize_dirs.contains(parent) {
             return true;
         }
         current = parent;
