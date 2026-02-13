@@ -168,4 +168,91 @@ mod tests {
         assert_eq!(checks.len(), DEFAULT_CHECKS.len() - 1);
         assert!(!checks.contains(&"no-privileged-containers".to_string()));
     }
+
+    #[test]
+    fn test_cli_override_include() {
+        // Simulate: config file has include list, CLI overrides it
+        let mut config = Config {
+            custom_checks: Vec::new(),
+            checks: ChecksConfig {
+                add_all_built_in: true,
+                do_not_auto_add_defaults: false,
+                exclude: Vec::new(),
+                include: vec!["check-a".to_string(), "check-b".to_string()],
+                ignore_paths: Vec::new(),
+            },
+        };
+
+        // CLI overrides with different include list
+        config.merge_cli_overrides(
+            Some(vec!["check-c".to_string(), "check-d".to_string()]),
+            None,
+            false,
+            false,
+            None,
+        );
+
+        let mut registry = CheckRegistry::new();
+        let checks = resolve_checks(&config, &mut registry).unwrap();
+
+        // Should only have CLI-specified checks
+        assert_eq!(checks.len(), 2);
+        assert!(checks.contains(&"check-c".to_string()));
+        assert!(checks.contains(&"check-d".to_string()));
+        assert!(!checks.contains(&"check-a".to_string()));
+        assert!(!checks.contains(&"check-b".to_string()));
+    }
+
+    #[test]
+    fn test_cli_override_exclude() {
+        // Config file has exclude list
+        let mut config = Config {
+            custom_checks: Vec::new(),
+            checks: ChecksConfig {
+                add_all_built_in: true,
+                do_not_auto_add_defaults: false,
+                exclude: vec!["no-privileged-containers".to_string()],
+                include: Vec::new(),
+                ignore_paths: Vec::new(),
+            },
+        };
+
+        // CLI overrides with different exclude list
+        config.merge_cli_overrides(
+            None,
+            Some(vec!["no-latest-image".to_string()]),
+            false,
+            false,
+            None,
+        );
+
+        let mut registry = CheckRegistry::new();
+        let checks = resolve_checks(&config, &mut registry).unwrap();
+
+        // Should exclude CLI-specified check, not config file check
+        assert!(!checks.contains(&"no-latest-image".to_string()));
+        assert!(checks.contains(&"no-privileged-containers".to_string()));
+    }
+
+    #[test]
+    fn test_cli_override_do_not_auto_add_defaults() {
+        // Config file has doNotAutoAddDefaults: false
+        let mut config = Config::default();
+        assert!(!config.checks.do_not_auto_add_defaults);
+
+        // CLI sets --do-not-auto-add-defaults
+        config.merge_cli_overrides(
+            None,
+            None,
+            true,  // do_not_auto_add_defaults
+            false,
+            None,
+        );
+
+        let mut registry = CheckRegistry::new();
+        let checks = resolve_checks(&config, &mut registry).unwrap();
+
+        // Should not have default checks
+        assert_eq!(checks.len(), 0);
+    }
 }

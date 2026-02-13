@@ -4,6 +4,7 @@
 
 use crate::builtinchecks;
 use crate::cli::output::{default_formatter, ColorMode};
+use crate::config::{self, Config};
 use crate::context::loader::{create_contexts, LoadWarning};
 use crate::context::LintContext;
 use crate::registry::CheckRegistry;
@@ -122,26 +123,52 @@ pub fn run_lint(args: &LintArgs) -> Result<i32> {
         eprintln!("Loaded {} Kubernetes object(s)", total_objects);
     }
 
-    // Create registry and register built-in checks
-    let mut registry = CheckRegistry::new();
-    let checks = builtinchecks::get_builtin_checks()
-        .context("Failed to load built-in checks")?;
-    registry
-        .register_all(checks)
-        .context("Failed to register checks")?;
+    // Load configuration and merge CLI overrides
+    let mut config = Config::load(args.config.as_ref())
+        .context("Failed to load configuration")?;
+
+    config.merge_cli_overrides(
+        args.include.clone(),
+        args.exclude.clone(),
+        args.do_not_auto_add_defaults,
+        args.add_all_built_in,
+        None, // ignore_paths are handled separately in file loading
+    );
 
     if args.verbose {
-        eprintln!("Registered {} check(s)", registry.checks().len());
+        eprintln!("Configuration loaded with {} custom check(s)", config.custom_checks.len());
     }
 
-    // Run checks
+    // Create registry
+    let mut registry = CheckRegistry::new();
+
+    // Resolve which checks to run
+    let enabled_check_names = config::resolve_checks(&config, &mut registry)
+        .context("Failed to resolve checks")?;
+
+    if args.verbose {
+        eprintln!("Resolved {} check(s) to run", enabled_check_names.len());
+    }
+
+    // Register all built-in checks (we'll filter which ones to run)
+    let all_builtin_checks = builtinchecks::get_builtin_checks()
+        .context("Failed to load built-in checks")?;
+    registry
+        .register_all(all_builtin_checks)
+        .context("Failed to register built-in checks")?;
+
+    if args.verbose {
+        eprintln!("Registered {} total check(s)", registry.checks().len());
+    }
+
+    // Run checks with the resolved check names
     let contexts: Vec<&dyn LintContext> = load_result
         .contexts
         .iter()
         .map(|c| c as &dyn LintContext)
         .collect();
 
-    let lint_result = run::run(&contexts, &registry, None);
+    let lint_result = run::run(&contexts, &registry, Some(&enabled_check_names));
 
     // Format and print output
     let formatter = default_formatter();

@@ -121,6 +121,49 @@ impl Config {
     pub fn is_check_excluded(&self, check_name: &str) -> bool {
         self.checks.exclude.contains(&check_name.to_string())
     }
+
+    /// Merge CLI flag overrides into this config
+    /// CLI flags take precedence over config file settings
+    pub fn merge_cli_overrides(
+        &mut self,
+        include: Option<Vec<String>>,
+        exclude: Option<Vec<String>>,
+        do_not_auto_add_defaults: bool,
+        add_all_built_in: bool,
+        ignore_paths: Option<Vec<String>>,
+    ) {
+        // Override include if provided via CLI
+        if let Some(include) = include {
+            if !include.is_empty() {
+                self.checks.include = include;
+            }
+        }
+
+        // Override exclude if provided via CLI
+        if let Some(exclude) = exclude {
+            if !exclude.is_empty() {
+                self.checks.exclude = exclude;
+            }
+        }
+
+        // Override ignore_paths if provided via CLI
+        if let Some(ignore_paths) = ignore_paths {
+            if !ignore_paths.is_empty() {
+                self.checks.ignore_paths = ignore_paths;
+            }
+        }
+
+        // Override do_not_auto_add_defaults if CLI flag is present
+        // Note: This is a boolean flag, so if it's set via CLI, it's always true
+        if do_not_auto_add_defaults {
+            self.checks.do_not_auto_add_defaults = true;
+        }
+
+        // Override add_all_built_in if CLI flag is present
+        if add_all_built_in {
+            self.checks.add_all_built_in = true;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -190,5 +233,114 @@ checks:
 
         assert!(config.is_check_excluded("no-latest-image"));
         assert!(!config.is_check_excluded("run-as-non-root"));
+    }
+
+    #[test]
+    fn test_merge_cli_overrides_include() {
+        let mut config = Config::default();
+        config.checks.include = vec!["check-a".to_string()];
+
+        config.merge_cli_overrides(
+            Some(vec!["check-b".to_string(), "check-c".to_string()]),
+            None,
+            false,
+            false,
+            None,
+        );
+
+        // CLI should override config file
+        assert_eq!(config.checks.include, vec!["check-b", "check-c"]);
+    }
+
+    #[test]
+    fn test_merge_cli_overrides_exclude() {
+        let mut config = Config::default();
+        config.checks.exclude = vec!["check-a".to_string()];
+
+        config.merge_cli_overrides(
+            None,
+            Some(vec!["check-b".to_string()]),
+            false,
+            false,
+            None,
+        );
+
+        // CLI should override config file
+        assert_eq!(config.checks.exclude, vec!["check-b"]);
+    }
+
+    #[test]
+    fn test_merge_cli_overrides_flags() {
+        let mut config = Config::default();
+        config.checks.do_not_auto_add_defaults = false;
+        config.checks.add_all_built_in = false;
+
+        config.merge_cli_overrides(
+            None,
+            None,
+            true,  // do_not_auto_add_defaults
+            true,  // add_all_built_in
+            None,
+        );
+
+        assert!(config.checks.do_not_auto_add_defaults);
+        assert!(config.checks.add_all_built_in);
+    }
+
+    #[test]
+    fn test_merge_cli_overrides_empty_lists_ignored() {
+        let mut config = Config::default();
+        config.checks.include = vec!["check-a".to_string()];
+        config.checks.exclude = vec!["check-b".to_string()];
+
+        // Empty CLI lists should not override config
+        config.merge_cli_overrides(
+            Some(Vec::new()),
+            Some(Vec::new()),
+            false,
+            false,
+            None,
+        );
+
+        // Original values should remain
+        assert_eq!(config.checks.include, vec!["check-a"]);
+        assert_eq!(config.checks.exclude, vec!["check-b"]);
+    }
+
+    #[test]
+    fn test_merge_cli_overrides_precedence() {
+        let temp_dir = TempDir::new().unwrap();
+        let config_path = temp_dir.path().join("config.yaml");
+
+        let yaml = r#"
+checks:
+  include:
+    - check-from-file
+  exclude:
+    - exclude-from-file
+  doNotAutoAddDefaults: false
+"#;
+        fs::write(&config_path, yaml).unwrap();
+
+        let mut config = Config::from_file(&config_path).unwrap();
+
+        // Verify file values loaded
+        assert_eq!(config.checks.include, vec!["check-from-file"]);
+        assert_eq!(config.checks.exclude, vec!["exclude-from-file"]);
+        assert!(!config.checks.do_not_auto_add_defaults);
+
+        // Apply CLI overrides
+        config.merge_cli_overrides(
+            Some(vec!["check-from-cli".to_string()]),
+            Some(vec!["exclude-from-cli".to_string()]),
+            true,
+            false,
+            None,
+        );
+
+        // CLI should override file
+        assert_eq!(config.checks.include, vec!["check-from-cli"]);
+        assert_eq!(config.checks.exclude, vec!["exclude-from-cli"]);
+        assert!(config.checks.do_not_auto_add_defaults);
     }
 }
