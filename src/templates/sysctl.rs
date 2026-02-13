@@ -2,7 +2,6 @@
 
 use crate::check::{CheckFn, Template};
 use crate::diagnostic::Diagnostic;
-use crate::k8s_types::TypedSpec;
 use std::any::Any;
 
 fn parse_params(_params: serde_json::Value) -> anyhow::Result<Box<dyn Any>> {

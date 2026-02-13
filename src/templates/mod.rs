@@ -52,6 +52,15 @@ mod sysctl;
 mod restart_policy;
 mod priority_class;
 mod node_affinity;
+mod env_var;
+mod env_var_value_from;
+mod read_secret;
+mod duplicate_env_var;
+mod required_label;
+mod required_annotation;
+mod forbidden_annotation;
+mod container_capabilities;
+mod disallowed_gvk;
 
 use crate::check::Template;
 use std::collections::HashMap;

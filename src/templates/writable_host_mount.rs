@@ -13,7 +13,7 @@ fn instantiate(_params: Box<dyn Any>) -> anyhow::Result<CheckFn> {
     Ok(Box::new(|_ctx, object| {
         if let Some(TypedSpec::DeploymentLike(spec)) = &object.k8s_object.typed {
             for volume in &spec.pod_template.spec.volumes {
-                if let Some(host_path) = &volume.host_path {
+                if let Some(_host_path) = &volume.host_path {
                     // Check if any container mounts this volume as writable
                     for container in &spec.pod_template.spec.containers {
                         for mount in &container.volume_mounts {
