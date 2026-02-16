@@ -54,5 +54,8 @@ inventory = "0.3"
 
 [dev-dependencies]
 tempfile = "3"
-# Benchmarking will be added in Milestone 4
-# criterion = "0.5"
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[[bench]]
+name = "lint_benchmarks"
+harness = false
